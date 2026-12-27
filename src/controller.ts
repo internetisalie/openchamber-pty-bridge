@@ -8,6 +8,7 @@ export type ControllerSnapshot = {
   sessionId: string | null;
   status: BridgeStatus;
   warning: FailureKind | null;
+  sessionUnavailable: boolean;
   sessions: readonly PtySession[];
   selectedId: string | null;
   selectedOutput: OutputState | null;
@@ -55,6 +56,7 @@ export class PtyBridgeController {
   private sessionId: string | null = null;
   private status: BridgeStatus = 'idle';
   private warning: FailureKind | null = null;
+  private sessionUnavailable = false;
   private sessions: PtySession[] = [];
   private selectedId: string | null = null;
   private outputs = new Map<string, OutputState>();
@@ -76,6 +78,7 @@ export class PtyBridgeController {
       sessionId: this.sessionId,
       status: this.status,
       warning: this.warning,
+      sessionUnavailable: this.sessionUnavailable,
       sessions: [...this.sessions],
       selectedId: this.selectedId,
       selectedOutput: this.selectedId ? this.outputs.get(this.selectedId) ?? null : null,
@@ -106,10 +109,10 @@ export class PtyBridgeController {
     this.clearOutputTimer();
     this.outputInFlight = false;
     this.selectedId = id;
-    this.outputLoading = !this.outputs.has(id);
+    this.outputLoading = !this.sessionUnavailable && !this.outputs.has(id);
     this.outputWarning = null;
     this.emit();
-    if (this.visible) void this.pollOutput(this.generation, this.selectionGeneration, id);
+    if (this.visible && !this.sessionUnavailable) this.startOutputPoll(this.generation, this.selectionGeneration, id);
   }
 
   refresh(): void {
@@ -137,6 +140,7 @@ export class PtyBridgeController {
     this.outputLoading = false;
     if (!clear) return;
     this.status = 'idle';
+    this.sessionUnavailable = false;
     this.warning = null;
     this.sessions = [];
     this.selectedId = null;
@@ -179,7 +183,19 @@ export class PtyBridgeController {
     if (!parentSessionId) return;
     const result: SessionsResult = await this.api.sessions();
     if (!this.current(generation) || this.sessionId !== parentSessionId) return;
-    if (result.kind === 'ok') {
+    // Hub revisions can fall when a worker drops out. Only a listing that
+    // covers this parent can confirm which of its terminals still exist.
+    if (result.kind === 'ok' && result.snapshot.unavailable?.includes(parentSessionId)) {
+      this.warning = null;
+      this.sessionUnavailable = true;
+      this.selectionGeneration += 1;
+      this.clearOutputTimer();
+      this.outputInFlight = false;
+      this.outputLoading = false;
+      this.outputWarning = null;
+      this.emit();
+    } else if (result.kind === 'ok') {
+      this.sessionUnavailable = false;
       this.warning = null;
       this.sessions = sessionsForParent(result.snapshot.sessions, parentSessionId);
       const liveIds = new Set(this.sessions.map((session) => session.id));
@@ -217,17 +233,9 @@ export class PtyBridgeController {
     if (result.kind === 'ok') {
       this.outputs.set(id, applyOutput(this.outputs.get(id), result.snapshot));
       this.outputWarning = null;
-    } else if (result.kind === 'removed') {
-      this.outputs.delete(id);
-      this.sessions = this.sessions.filter((session) => session.id !== id);
-      this.selectedId = this.sessions[0]?.id ?? null;
-      this.selectionGeneration += 1;
-      this.outputWarning = null;
-      this.emit();
-      if (this.selectedId) this.startOutputPoll(generation, this.selectionGeneration, this.selectedId);
-      return;
     } else {
-      this.outputWarning = result.kind;
+      // A 404 can precede the partial listing when an agent goes offline.
+      this.outputWarning = result.kind === 'removed' ? 'unavailable' : result.kind;
     }
     this.emit();
     if (this.current(generation) && selectionGeneration === this.selectionGeneration && this.selectedId === id) {

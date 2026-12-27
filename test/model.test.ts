@@ -34,6 +34,22 @@ describe('bridge schema and session projection', () => {
     ]);
   });
 
+  test('accepts an optional list of unavailable parent session IDs in schema v1', () => {
+    const snapshot = { schemaVersion: 1, revision: 3, sessions: [] };
+    expect(parseSessions(snapshot)).toEqual({ revision: 3, sessions: [] });
+    for (const unavailable of [[], ['session-1', 'session-10']]) {
+      expect(parseSessions({ ...snapshot, unavailable })).toEqual({ revision: 3, sessions: [], unavailable });
+    }
+  });
+
+  test('rejects malformed unavailable lists and unknown fields alongside a valid list', () => {
+    const snapshot = { schemaVersion: 1, revision: 3, sessions: [] };
+    for (const unavailable of [null, 'session-1', {}, ['session-1', ''], ['session-1', 42]]) {
+      expect(parseSessions({ ...snapshot, unavailable })).toBeNull();
+    }
+    expect(parseSessions({ ...snapshot, unavailable: ['session-1'], extra: true })).toBeNull();
+  });
+
   test('rejects malformed and extra schema fields', () => {
     expect(parseSessions({ schemaVersion: 2, revision: 0, sessions: [] })).toBeNull();
     expect(parseSessions({ schemaVersion: 1, revision: 0, sessions: [], available: true })).toBeNull();

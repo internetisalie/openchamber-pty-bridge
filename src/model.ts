@@ -22,6 +22,7 @@ export type PtySession = {
 export type SessionsSnapshot = {
   revision: number;
   sessions: PtySession[];
+  unavailable?: string[];
 };
 
 export type OutputSnapshot = {
@@ -118,15 +119,17 @@ export const parseCapability = (value: unknown): { opencodePtyVersion: string } 
 };
 
 export const parseSessions = (value: unknown): SessionsSnapshot | null => {
-  if (!isRecord(value) || !hasOnlyKeys(value, ['schemaVersion', 'revision', 'sessions'])) return null;
+  if (!isRecord(value) || !hasOnlyKeys(value, ['schemaVersion', 'revision', 'sessions', 'unavailable'])) return null;
   if (value.schemaVersion !== 1 || !isInteger(value.revision, 0) || !Array.isArray(value.sessions)) return null;
+  const unavailable = value.unavailable;
+  if (unavailable !== undefined && (!Array.isArray(unavailable) || !unavailable.every(isNonEmptyString))) return null;
   const sessions: PtySession[] = [];
   for (const item of value.sessions) {
     const session = parseSession(item);
     if (!session) return null;
     sessions.push(session);
   }
-  return { revision: value.revision, sessions };
+  return { revision: value.revision, sessions, ...(unavailable && { unavailable }) };
 };
 
 export const parseOutput = (value: unknown): OutputSnapshot | null => {

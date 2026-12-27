@@ -85,11 +85,21 @@ const render = (snapshot: ControllerSnapshot): void => {
 
   const notice = document.createElement('div');
   notice.className = 'notice';
-  if (snapshot.warning) {
+  if (!snapshot.warning && snapshot.sessionUnavailable && snapshot.status === 'available') {
+    mountBanner(notice, {
+      tone: 'warning',
+      title: 'PTY list incomplete',
+      body: snapshot.sessions.length
+        ? 'This agent is unavailable. Showing last known terminals and cached output.'
+        : 'This agent is unavailable. Its terminals may be missing.',
+    });
+  } else if (snapshot.warning) {
     mountBanner(notice, {
       tone: snapshot.warning === 'auth' ? 'error' : 'warning',
       title: snapshot.warning === 'auth' ? 'OpenCode access denied' : 'Refresh interrupted',
-      body: 'Showing the last successful PTY state while the connection recovers.',
+      body: snapshot.sessionUnavailable
+        ? 'The last PTY list was incomplete. Terminal status and output may be out of date.'
+        : 'Showing the last successful PTY state while the connection recovers.',
     });
   }
   shell.append(notice);
@@ -128,7 +138,9 @@ const render = (snapshot: ControllerSnapshot): void => {
   } else if (snapshot.sessions.length === 0) {
     const state = document.createElement('div');
     state.className = 'state';
-    mountEmpty(state, { title: 'No agent PTYs', body: 'PTYs created by this OpenCode session will appear here.' });
+    mountEmpty(state, snapshot.sessionUnavailable
+      ? { title: 'Waiting for the agent', body: 'The terminal list will refresh automatically.' }
+      : { title: 'No agent PTYs', body: 'PTYs created by this OpenCode session will appear here.' });
     shell.append(state);
   } else {
     const workspace = document.createElement('div');
@@ -149,7 +161,9 @@ const render = (snapshot: ControllerSnapshot): void => {
       sessionTitle.textContent = session.title || 'Untitled PTY';
       const badge = document.createElement('span');
       row.append(sessionTitle, badge);
-      mountBadge(badge, { label: session.status, tone: toneForStatus(session.status) });
+      mountBadge(badge, snapshot.sessionUnavailable
+        ? { label: 'last seen', tone: 'warning' }
+        : { label: session.status, tone: toneForStatus(session.status) });
       button.append(row);
       if (session.description) {
         const description = document.createElement('div');
@@ -174,7 +188,10 @@ const render = (snapshot: ControllerSnapshot): void => {
     const output = document.createElement('pre');
     output.className = 'output';
     output.setAttribute('aria-label', 'Selected PTY output');
-    if (snapshot.outputLoading && !snapshot.selectedOutput) {
+    if (snapshot.sessionUnavailable && !snapshot.selectedOutput?.text) {
+      output.classList.add('output-empty');
+      output.textContent = 'No cached output.';
+    } else if (snapshot.outputLoading && !snapshot.selectedOutput) {
       output.classList.add('output-empty');
       output.textContent = 'Loading output…';
     } else if (!snapshot.selectedOutput?.text) {
