@@ -20,7 +20,7 @@ const pty = (id: string, parentSessionId = 'session-1'): PtySession => ({
 const listDelay = 20;
 const outputDelay = 5;
 
-const startPolling = async (lists: SessionsSnapshot[]) => {
+const startPolling = async (lists: (SessionsSnapshot | 'auth' | 'unavailable')[]) => {
   type Handle = ReturnType<typeof setTimeout>;
   const pending = new Map<Handle, { delay: number; callback: () => void }>();
   const requests: { id: string; after?: number; reply: Deferred<OutputResult> }[] = [];
@@ -37,7 +37,10 @@ const startPolling = async (lists: SessionsSnapshot[]) => {
     },
     api: {
       capability: async (): Promise<CapabilityResult> => ({ kind: 'available', opencodePtyVersion: '0.4.1' }),
-      sessions: async (): Promise<SessionsResult> => ({ kind: 'ok', snapshot: lists.shift()! }),
+      sessions: async (): Promise<SessionsResult> => {
+        const next = lists.shift()!;
+        return typeof next === 'string' ? { kind: next } : { kind: 'ok', snapshot: next };
+      },
       output: (id, after) => {
         const reply = deferred<OutputResult>();
         requests.push({ id, after, reply });
@@ -143,7 +146,31 @@ describe('parent session availability', () => {
     });
   }
 
-  test('discards a removal from before the outage even after polling resumes for the same PTY', async () => {
+  test('retains cached output across output 503, partial list and whole-list failures', async () => {
+    const { controller, requests, tick } = await startPolling([
+      { revision: 5, sessions }, unavailable, 'auth', 'unavailable', { revision: 0, sessions },
+    ]);
+    requests[0]!.reply.resolve(cached);
+    await flush();
+    await tick(outputDelay);
+    requests[1]!.reply.resolve({ kind: 'unavailable' });
+    await flush();
+    expect(controller.snapshot()).toMatchObject({ outputWarning: 'unavailable', selectedOutput: { text: 'cached' } });
+    await tick(listDelay);
+    for (const warning of ['auth', 'unavailable']) {
+      await tick(listDelay);
+      expect(controller.snapshot()).toMatchObject({
+        warning, sessionUnavailable: true, sessions, selectedOutput: { text: 'cached' },
+      });
+      expect(requests).toHaveLength(2);
+    }
+    await tick(listDelay);
+    expect(controller.snapshot()).toMatchObject({ warning: null, sessionUnavailable: false });
+    expect(requests[2]).toMatchObject({ id: 'pty-1', after: 4 });
+    controller.dispose();
+  });
+
+  const checkLateOutput = async (late: OutputResult) => {
     const { controller, requests, tick } = await startPolling([
       { revision: 1, sessions }, unavailable, { revision: 3, sessions },
     ]);
@@ -153,13 +180,19 @@ describe('parent session availability', () => {
     expect(requests).toHaveLength(2);
     requests[1]!.reply.resolve(cached);
     await flush();
-    requests[0]!.reply.resolve({ kind: 'removed' });
+    requests[0]!.reply.resolve(late);
     await flush();
     expect(controller.snapshot()).toMatchObject({
-      sessionUnavailable: false, sessions, selectedId: 'pty-1', selectedOutput: { revision: 4, text: 'cached' },
+      sessionUnavailable: false, sessions, selectedId: 'pty-1', outputWarning: null,
+      selectedOutput: { revision: 4, text: 'cached' },
     });
     controller.dispose();
-  });
+  };
+
+  test('ignores late removal after recovery', () => checkLateOutput({ kind: 'removed' }));
+  test('ignores late success after recovery', () => checkLateOutput({
+    kind: 'ok', snapshot: { revision: 99, reset: true, data: 'stale' },
+  }));
 
   test('updates for an unrelated unavailable parent and clears unavailable state on session switch', async () => {
     const { controller, requests, tick } = await startPolling([

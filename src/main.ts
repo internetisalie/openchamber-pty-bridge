@@ -85,7 +85,7 @@ const render = (snapshot: ControllerSnapshot): void => {
 
   const notice = document.createElement('div');
   notice.className = 'notice';
-  if (snapshot.sessionUnavailable && snapshot.status === 'available') {
+  if (!snapshot.warning && snapshot.sessionUnavailable && snapshot.status === 'available') {
     mountBanner(notice, {
       tone: 'warning',
       title: 'PTY list incomplete',
@@ -97,7 +97,9 @@ const render = (snapshot: ControllerSnapshot): void => {
     mountBanner(notice, {
       tone: snapshot.warning === 'auth' ? 'error' : 'warning',
       title: snapshot.warning === 'auth' ? 'OpenCode access denied' : 'Refresh interrupted',
-      body: 'Showing the last successful PTY state while the connection recovers.',
+      body: snapshot.sessionUnavailable
+        ? 'The last PTY list was incomplete. Terminal status and output may be out of date.'
+        : 'Showing the last successful PTY state while the connection recovers.',
     });
   }
   shell.append(notice);
