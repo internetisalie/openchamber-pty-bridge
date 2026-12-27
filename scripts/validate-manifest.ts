@@ -11,7 +11,7 @@ const record = (value: unknown, name: string): JsonRecord => {
 export const validateManifest = (value: unknown): void => {
   const pkg = record(value, 'package.json');
   if (pkg.name !== '@internetisalie/openchamber-pty-bridge') throw new Error('unexpected package name');
-  if (pkg.version !== '0.1.0') throw new Error('unexpected package version');
+  if (pkg.version !== '0.1.1') throw new Error('unexpected package version');
   const openchamber = record(pkg.openchamber, 'openchamber');
   if (openchamber.apiVersion !== 1) throw new Error('openchamber.apiVersion must be 1');
   const engines = record(openchamber.engines, 'openchamber.engines');

@@ -61,6 +61,13 @@ its panel is visible, keeps the last successful data through transient errors,
 and clears data when the current host session changes or the frame unloads.
 Output is kept separately per PTY and bounded to a UTF-8-safe 512 KiB suffix.
 
+When a combined listing includes the current session in `unavailable`, the
+panel marks the list incomplete and shows last-seen terminals and cached
+output. It keeps checking the list but pauses output requests for that session.
+Other sessions refresh normally. Only a listing that covers the current session
+can confirm removal: an output request may return 404 while the agent is away.
+Older bridges can omit `unavailable`.
+
 Native OpenChamber extensions are currently supported by the web and desktop
 applications only.
 
